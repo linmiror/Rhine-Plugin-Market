@@ -38,6 +38,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var require_romanization = __commonJS({
   "sources/netease/romanization.cjs"(exports2, module2) {
     "use strict";
+    var MAX_ROMANIZATION_LINES = 5e3;
     function validTiming({ startMs, endMs }) {
       return Number.isSafeInteger(startMs) && startMs >= 0 && (endMs === null || Number.isSafeInteger(endMs) && endMs >= startMs);
     }
@@ -55,6 +56,38 @@ var require_romanization = __commonJS({
         lines
       };
     }
+    function preferAlignedLines(document2, preferred, fallback) {
+      const lyricTimes = new Set(
+        document2.lines.filter(({ text }) => text).map(({ startMs }) => startMs - document2.offsetMs)
+      );
+      const aligned = /* @__PURE__ */ new Map();
+      for (const { startMs, text } of preferred.lines) {
+        const time = startMs - preferred.offsetMs;
+        if (lyricTimes.has(time)) {
+          aligned.set(time, aligned.has(time) ? null : text);
+        }
+      }
+      const offsetMs = Math.max(preferred.offsetMs, fallback.offsetMs);
+      const lines = [];
+      for (const [time, text] of aligned) {
+        if (text) {
+          lines.push({ startMs: time + offsetMs, endMs: null, text, words: [] });
+        }
+      }
+      if (lines.length === 0) {
+        return fallback;
+      }
+      for (const line of fallback.lines) {
+        const time = line.startMs - fallback.offsetMs;
+        if (!aligned.get(time) && lines.length < MAX_ROMANIZATION_LINES) {
+          lines.push({ ...line, startMs: time + offsetMs });
+        }
+      }
+      return {
+        offsetMs,
+        lines: lines.slice(0, MAX_ROMANIZATION_LINES).sort((a, b) => a.startMs - b.startMs)
+      };
+    }
     function withRomanization(normalizeLyrics, { parseLrc, parseWordLyrics, parseTags }) {
       return function normalize(provider, body, metadata) {
         const result2 = normalizeLyrics(provider, body, metadata);
@@ -62,12 +95,15 @@ var require_romanization = __commonJS({
           return result2;
         }
         const raw = body.response || body;
-        const line = readTrack(raw.romalrc?.lyric, parseLrc, parseTags);
+        const fallback = readTrack(raw.romalrc?.lyric, parseLrc, parseTags);
         const word = readTrack(
           raw.yromalrc?.lyric,
           (content) => parseWordLyrics(content, "yrc"),
           parseTags
         );
+        const fullLine = word ? void 0 : readTrack(raw.yromalrc?.lyric, parseLrc, parseTags);
+        const preferred = fullLine || word;
+        const line = preferred && fallback && result2.document.timing === "word" ? preferAlignedLines(result2.document, preferred, fallback) : fallback || fullLine;
         if (line || word) {
           result2.document.romanization = {
             ...line && { line },

@@ -90,6 +90,49 @@ test('逐字与按行罗马音各自保留时间，原词和翻译照常返回',
     });
 });
 
+test('与原文对齐的 LRC 整行罗马音优先，保留没有整行数据的旧轨道读音', async () => {
+    const { document } = await fetchLyrics(() => ({
+        code: 200,
+        lrc,
+        yrc: {
+            lyric: '[offset:200]\n[1200,2000](1200,2000,0)今日は晴れです\n[4200,2000](4200,2000,0)明日も晴れです',
+        },
+        romalrc: { lyric: '[offset:150]\n[00:01.150]kyou wa\n[00:02.750]hare desu\n[00:04.150]ashita mo hare desu' },
+        yromalrc: { lyric: '[offset:-100]\n[00:00.900]kyou wa hare desu' },
+    }));
+    const { line, word } = document.romanization;
+    assert.equal(word, undefined);
+    assert.deepEqual(line.lines.map(({ startMs, text }) => [startMs - line.offsetMs, text]), [
+        [1000, 'kyou wa hare desu'],
+        [2600, 'hare desu'],
+        [4000, 'ashita mo hare desu'],
+    ]);
+});
+
+test('与原文对齐的逐字罗马音可提供整行读音并保留逐字时间', async () => {
+    const { document } = await fetchLyrics(() => ({
+        code: 200,
+        lrc,
+        yrc: { lyric: '[1000,800](1000,800,0)今日は晴れ\n[3000,500](3000,500,0)明日' },
+        romalrc: { lyric: '[00:01.000]kyou wa\n[00:03.000]ashita' },
+        yromalrc: { lyric: '[1000,800](1000,400,0)kyou wa (1400,400,0)hare' },
+    }));
+    assert.equal(document.romanization.line.lines[0].text, 'kyou wa hare');
+    assert.equal(document.romanization.line.lines[1].text, 'ashita');
+    assert.equal(document.romanization.word.lines[0].words[1].startMs, 1400);
+});
+
+test('没有 romalrc 时仍保留 LRC 格式的 yromalrc', async () => {
+    const { document } = await fetchLyrics(() => ({
+        code: 200,
+        lrc,
+        yromalrc: { lyric: '[offset:30]\n[00:01.030]kyou' },
+    }));
+    assert.deepEqual(document.romanization, {
+        line: { offsetMs: 30, lines: [{ startMs: 1030, endMs: null, text: 'kyou', words: [] }] },
+    });
+});
+
 test('新版歌词接口失败时保留旧版返回的按行罗马音', async () => {
     const { document, requests } = await fetchLyrics((route) =>
         route.endsWith('/v1') ? { code: 503 } : { code: 200, lrc, tlyric, romalrc },
